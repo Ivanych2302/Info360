@@ -126,20 +126,8 @@ function formatUpdateDate(d = new Date()) {
   return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-function buildOutputPayload(records, existingData = null) {
-  const now = new Date();
-  const nowIso = now.toISOString();
-  const updateStr = formatUpdateDate(now);
-
+function buildFactDataFromRecords(records) {
   const factData = {};
-  if (existingData && existingData.fact && typeof existingData.fact.data === 'object') {
-    for (const [ts, queuesObj] of Object.entries(existingData.fact.data)) {
-      factData[ts] = queuesObj;
-    }
-  }
-
-  const notesSet = new Set();
-  const touchedTimestamps = [];
 
   for (const item of records) {
     const ts = parseDateToUnixSec(item.unloaddata);
@@ -148,9 +136,6 @@ function buildOutputPayload(records, existingData = null) {
     const tsKey = String(ts);
     if (!factData[tsKey]) {
       factData[tsKey] = createEmptyDayHours();
-    }
-    if (!touchedTimestamps.includes(tsKey)) {
-      touchedTimestamps.push(tsKey);
     }
 
     const beginMin = Number(item.beginhour || 0) * 60 + Number(item.beginminute || 0);
@@ -174,7 +159,23 @@ function buildOutputPayload(records, existingData = null) {
         factData[tsKey][q][String(h)] = mergeHourState(prevVal, hitFirstHalf, hitSecondHalf);
       }
     }
+  }
 
+  return factData;
+}
+
+function buildOutputPayload(records, existingData = null) {
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const updateStr = formatUpdateDate(now);
+
+  const factData = buildFactDataFromRecords(records);
+  const notesSet = new Set();
+  const timestamps = Object.keys(factData)
+    .map(Number)
+    .sort((a, b) => a - b);
+
+  for (const item of records) {
     const lineParts = [];
     if (item.unloadingtypename) lineParts.push(item.unloadingtypename);
     if (item.unloading_queue_number !== undefined && item.unloading_queue_number !== null) {
@@ -187,9 +188,8 @@ function buildOutputPayload(records, existingData = null) {
     }
   }
 
-  touchedTimestamps.sort((a, b) => Number(a) - Number(b));
-  const todayTs = touchedTimestamps.length > 0
-    ? Number(touchedTimestamps[0])
+  const todayTs = timestamps.length > 0
+    ? timestamps[0]
     : Math.floor(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) / 1000);
 
   const attentionText = notesSet.size > 0
