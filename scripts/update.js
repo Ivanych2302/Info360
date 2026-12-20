@@ -78,7 +78,6 @@ function sha256(objOrStr) {
   return crypto.createHash('sha256').update(str).digest('hex');
 }
 
-// Возвращает смещение в минутах для указанной таймзоны в заданный момент UTC
 function getTimezoneOffsetMinutes(utcDate, timeZone) {
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone,
@@ -103,7 +102,7 @@ function getTimezoneOffsetMinutes(utcDate, timeZone) {
   return Math.round((asUtcMs - utcDate.getTime()) / 60000);
 }
 
-// Преобразует "20-12-2026" -> Unix timestamp (сек) начала суток 00:00:00 по Europe/Kyiv
+// "20-12-2026" -> Unix timestamp (сек) начала суток 00:00:00 по Europe/Kyiv
 function parseDateToUnixSec(dateStr) {
   if (!dateStr || typeof dateStr !== 'string') return null;
   const parts = dateStr.trim().split('-');
