@@ -1,74 +1,254 @@
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 
 const OUT_FILE = path.join(__dirname, '..', 'data', 'poltava.json');
 const SOURCE_URL = 'https://www.poe.pl.ua/customs/dynamic-unloading-info.php';
 
-function buildEmptyDaySlots() {
-  const slots = [];
-  for (let i = 0; i < 48; i++) {
-    const startMin = i * 30;
-    const endMin = startMin + 30;
-    const sh = String(Math.floor(startMin / 60)).padStart(2, '0');
-    const sm = String(startMin % 60).padStart(2, '0');
-    const eh = String(Math.floor(endMin / 60)).padStart(2, '0');
-    const em = String(endMin % 60).padStart(2, '0');
-    slots.push({
-      slot: i,
-      label: `${sh}:${sm}-${eh}:${em}`,
-      outage: false,
-      events: [],
-    });
+const QUEUES = [
+  'GPV1.1', 'GPV1.2',
+  'GPV2.1', 'GPV2.2',
+  'GPV3.1', 'GPV3.2',
+  'GPV4.1', 'GPV4.2',
+  'GPV5.1', 'GPV5.2',
+  'GPV6.1', 'GPV6.2',
+];
+
+const PRESET_BASE = {
+  days: {
+    '1': 'Понеділок',
+    '2': 'Вівторок',
+    '3': 'Середа',
+    '4': 'Четвер',
+    '5': "П'ятниця",
+    '6': 'Субота',
+    '7': 'Неділя',
+  },
+  days_mini: {
+    '1': 'Пн',
+    '2': 'Вт',
+    '3': 'Ср',
+    '4': 'Чт',
+    '5': 'Пт',
+    '6': 'Сб',
+    '7': 'Нд',
+  },
+  sch_names: {
+    'GPV1.1': 'Черга 1.1',
+    'GPV1.2': 'Черга 1.2',
+    'GPV2.1': 'Черга 2.1',
+    'GPV2.2': 'Черга 2.2',
+    'GPV3.1': 'Черга 3.1',
+    'GPV3.2': 'Черга 3.2',
+    'GPV4.1': 'Черга 4.1',
+    'GPV4.2': 'Черга 4.2',
+    'GPV5.1': 'Черга 5.1',
+    'GPV5.2': 'Черга 5.2',
+    'GPV6.1': 'Черга 6.1',
+    'GPV6.2': 'Черга 6.2',
+  },
+  time_zone: Object.fromEntries(
+    Array.from({ length: 24 }, (_, idx) => {
+      const h = idx + 1;
+      const a = String(idx).padStart(2, '0');
+      const b = String(h).padStart(2, '0');
+      return [String(h), [`${a}-${b}`, `${a}:00`, `${b}:00`]];
+    })
+  ),
+  time_type: {
+    yes: 'Світло є',
+    maybe: 'Можливо відключення',
+    no: 'Світла немає',
+    first: 'Світла не буде перші 30 хв.',
+    second: 'Світла не буде другі 30 хв',
+    mfirst: 'Світла можливо не буде перші 30 хв.',
+    msecond: 'Світла можливо не буде другі 30 хв',
+  },
+  data: Object.fromEntries(
+    QUEUES.map((q) => [
+      q,
+      { '1': {}, '2': {}, '3': {}, '4': {}, '5': {}, '6': {}, '7': {} },
+    ])
+  ),
+};
+
+function sha256(objOrStr) {
+  const str = typeof objOrStr === 'string' ? objOrStr : JSON.stringify(objOrStr);
+  return crypto.createHash('sha256').update(str).digest('hex');
+}
+
+function parseDateToUnixSec(dateStr) {
+  if (!dateStr || typeof dateStr !== 'string') return null;
+  const parts = dateStr.trim().split('-');
+  if (parts.length !== 3) return null;
+  const day = Number(parts[0]);
+  const month = Number(parts[1]) - 1;
+  const year = Number(parts[2]);
+  if (!day || month < 0 || !year) return null;
+  return Math.floor(Date.UTC(year, month, day, 0, 0, 0) / 1000);
+}
+
+function resolveTargetQueues(rawQueue) {
+  if (rawQueue === null || rawQueue === undefined || rawQueue === '') {
+    return QUEUES;
   }
-  return slots;
+  const clean = String(rawQueue).trim().replace(/^GPV/i, '');
+  if (QUEUES.includes(`GPV${clean}`)) {
+    return [`GPV${clean}`];
+  }
+  const matched = QUEUES.filter((q) => q.startsWith(`GPV${clean}.`));
+  return matched.length > 0 ? matched : QUEUES;
 }
 
-function intervalOverlapsSlot(beginMin, endMin, slotStartMin, slotEndMin) {
-  // Учитываем конец суток 23:59 как полный захват последнего слота 23:30-24:00 (1440 мин)
-  const effectiveEnd = endMin === 23 * 60 + 59 ? 24 * 60 : endMin;
-  return beginMin < slotEndMin && effectiveEnd > slotStartMin;
+function createEmptyDayHours() {
+  const day = {};
+  for (const q of QUEUES) {
+    day[q] = {};
+    for (let h = 1; h <= 24; h++) {
+      day[q][String(h)] = 'yes';
+    }
+  }
+  return day;
 }
 
-function transformSchedule(records) {
-  const byDate = {};
+function mergeHourState(current, hitFirstHalf, hitSecondHalf) {
+  const hasFirst = current === 'no' || current === 'first' || hitFirstHalf;
+  const hasSecond = current === 'no' || current === 'second' || hitSecondHalf;
+
+  if (hasFirst && hasSecond) return 'no';
+  if (hasFirst) return 'first';
+  if (hasSecond) return 'second';
+  return 'yes';
+}
+
+function formatUpdateDate(d = new Date()) {
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function buildOutputPayload(records, existingData = null) {
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const updateStr = formatUpdateDate(now);
+
+  const factData = {};
+  if (existingData && existingData.fact && typeof existingData.fact.data === 'object') {
+    for (const [ts, queuesObj] of Object.entries(existingData.fact.data)) {
+      factData[ts] = queuesObj;
+    }
+  }
+
+  const notesSet = new Set();
+  const touchedTimestamps = [];
 
   for (const item of records) {
-    const dateKey = item.unloaddata || 'unknown';
-    if (!byDate[dateKey]) {
-      byDate[dateKey] = buildEmptyDaySlots();
+    const ts = parseDateToUnixSec(item.unloaddata);
+    if (!ts) continue;
+
+    const tsKey = String(ts);
+    if (!factData[tsKey]) {
+      factData[tsKey] = createEmptyDayHours();
+    }
+    if (!touchedTimestamps.includes(tsKey)) {
+      touchedTimestamps.push(tsKey);
     }
 
     const beginMin = Number(item.beginhour || 0) * 60 + Number(item.beginminute || 0);
-    const endMin = Number(item.endhour || 0) * 60 + Number(item.endminute || 0);
+    const rawEndMin = Number(item.endhour || 0) * 60 + Number(item.endminute || 0);
+    const endMin = rawEndMin === 23 * 60 + 59 ? 24 * 60 : rawEndMin;
 
-    const eventInfo = {
-      queue: item.unloading_queue_number ?? null,
-      type: item.unloadingtypename || null,
-      reason: item.unloadingreasonname || null,
-      volume: item.volume ?? null,
-      note: item.note || null,
-      createdAt: item.createddate || null,
-    };
+    const targetQueues = resolveTargetQueues(item.unloading_queue_number);
 
-    const daySlots = byDate[dateKey];
-    for (let i = 0; i < 48; i++) {
-      const slotStart = i * 30;
-      const slotEnd = slotStart + 30;
-      if (intervalOverlapsSlot(beginMin, endMin, slotStart, slotEnd)) {
-        daySlots[i].outage = true;
-        daySlots[i].events.push(eventInfo);
+    for (let h = 1; h <= 24; h++) {
+      const hourStart = (h - 1) * 60;
+      const halfHourMid = hourStart + 30;
+      const hourEnd = h * 60;
+
+      const hitFirstHalf = beginMin < halfHourMid && endMin > hourStart;
+      const hitSecondHalf = beginMin < hourEnd && endMin > halfHourMid;
+
+      if (!hitFirstHalf && !hitSecondHalf) continue;
+
+      for (const q of targetQueues) {
+        const prevVal = factData[tsKey][q]?.[String(h)] || 'yes';
+        factData[tsKey][q][String(h)] = mergeHourState(prevVal, hitFirstHalf, hitSecondHalf);
       }
+    }
+
+    const lineParts = [];
+    if (item.unloadingtypename) lineParts.push(item.unloadingtypename);
+    if (item.unloading_queue_number !== undefined && item.unloading_queue_number !== null) {
+      lineParts.push(`черга ${item.unloading_queue_number}`);
+    }
+    if (item.note) lineParts.push(item.note);
+    if (item.unloadingreasonname) lineParts.push(`(${item.unloadingreasonname})`);
+    if (lineParts.length > 0) {
+      notesSet.add(lineParts.join(' — '));
     }
   }
 
+  touchedTimestamps.sort((a, b) => Number(a) - Number(b));
+  const todayTs = touchedTimestamps.length > 0
+    ? Number(touchedTimestamps[0])
+    : Math.floor(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) / 1000);
+
+  const attentionText = notesSet.size > 0
+    ? Array.from(notesSet).join('\n')
+    : 'Дані оновлено безпосередньо з джерела poe.pl.ua.';
+
+  const contentHash = sha256(factData);
+  const attentionHash = sha256(attentionText);
+  const prevAttempt = Number(existingData?.lastUpdateStatus?.attempt || 0);
+
   return {
-    source: SOURCE_URL,
-    updatedAt: new Date().toISOString(),
-    days: byDate,
+    payload: {
+      regionId: 'poltava',
+      lastUpdated: nowIso,
+      fact: {
+        data: factData,
+        update: updateStr,
+        today: todayTs,
+      },
+      preset: {
+        ...PRESET_BASE,
+        updateFact: updateStr,
+      },
+      attention: {
+        text: attentionText,
+      },
+      lastUpdateStatus: {
+        status: 'parsed',
+        ok: true,
+        code: 200,
+        message: null,
+        at: nowIso,
+        attempt: prevAttempt + 1,
+      },
+      meta: {
+        schemaVersion: '1.0.0',
+        contentHash,
+        attentionHash,
+      },
+      regionAffiliation: 'Полтава та обл.',
+    },
+    contentHash,
+    attentionHash,
   };
 }
 
+function readExistingSafe(filePath) {
+  try {
+    if (!fs.existsSync(filePath)) return null;
+    const raw = fs.readFileSync(filePath, 'utf8');
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
 async function main() {
+  const existing = readExistingSafe(OUT_FILE);
+
   const res = await fetch(SOURCE_URL, {
     headers: {
       'User-Agent': 'Mozilla/5.0',
@@ -90,14 +270,28 @@ async function main() {
     throw new Error('Expected JSON array from PoE endpoint');
   }
 
-  const output = transformSchedule(records);
+  const { payload, contentHash, attentionHash } = buildOutputPayload(records, existing);
+
+  const prevContentHash = existing?.meta?.contentHash;
+  const prevAttentionHash = existing?.meta?.attentionHash;
+
+  if (
+    existing &&
+    prevContentHash &&
+    prevAttentionHash &&
+    prevContentHash === contentHash &&
+    prevAttentionHash === attentionHash
+  ) {
+    console.log('[NOCHANGE] Schedule and attention hashes match existing file; skipping write.');
+    return;
+  }
 
   fs.mkdirSync(path.dirname(OUT_FILE), { recursive: true });
   const tmp = `${OUT_FILE}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(output, null, 2) + '\n', 'utf8');
+  fs.writeFileSync(tmp, JSON.stringify(payload, null, 2) + '\n', 'utf8');
   fs.renameSync(tmp, OUT_FILE);
 
-  console.log(`[OK] Wrote ${Object.keys(output.days).length} day(s) to ${OUT_FILE}`);
+  console.log(`[OK] Wrote updated schedule to ${OUT_FILE} (today=${payload.fact.today})`);
 }
 
 main().catch((err) => {
