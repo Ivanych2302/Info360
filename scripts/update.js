@@ -108,7 +108,7 @@ async function main() {
 
   const res = await fetchWithTimeout(SOURCE_URL, 20000);
   const text = await res.text();
-  console.log(`[SCRIPTS/UPDATE.JS] HTTP ${res.status}, bytes=${text.length}`);
+  console.log(`[UPDATE] HTTP ${res.status}, bytes=${text.length}`);
 
   if (!res.ok) {
     throw new Error(`HTTP ${res.status} при запросе ${SOURCE_URL}`);
@@ -120,7 +120,7 @@ async function main() {
   const absOutput = path.resolve(OUTPUT_FILE);
   await fs.mkdir(path.dirname(absOutput), { recursive: true });
   await fs.writeFile(absOutput, JSON.stringify(payload, null, 2) + '\n', 'utf8');
-  console.log(`[OK] Записан ${OUTPUT_FILE}`);
+  console.log(`[OK] Записан ${OUTPUT_FILE}, today=${payload.kyiv_today_ts}, tomorrow=${payload.kyiv_tomorrow_ts}`);
 }
 
 main().catch((err) => {
