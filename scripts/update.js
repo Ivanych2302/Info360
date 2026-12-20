@@ -78,31 +78,37 @@ function sha256(objOrStr) {
   return crypto.createHash('sha256').update(str).digest('hex');
 }
 
-function getTimezoneOffsetMinutes(utcDate, timeZone) {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone,
+function getKyivParts(date = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: TIME_ZONE,
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
     hour: '2-digit',
     minute: '2-digit',
-    second: '2-digit',
     hour12: false,
-  }).formatToParts(utcDate);
+  }).formatToParts(date);
 
-  const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
-  const asUtcMs = Date.UTC(
-    Number(map.year),
-    Number(map.month) - 1,
-    Number(map.day),
-    Number(map.hour === '24' ? '0' : map.hour),
-    Number(map.minute),
-    Number(map.second)
-  );
-  return Math.round((asUtcMs - utcDate.getTime()) / 60000);
+  const map = {};
+  for (const p of parts) {
+    if (p.type !== 'literal') map[p.type] = p.value;
+  }
+  return {
+    year: Number(map.year),
+    month: Number(map.month),
+    day: Number(map.day),
+    hour: Number(map.hour === '24' ? '0' : map.hour),
+    minute: Number(map.minute),
+  };
 }
 
-// "20-12-2026" -> Unix timestamp (сек) начала суток 00:00:00 по Europe/Kyiv
+function formatKyivUpdateDate(date = new Date()) {
+  const p = getKyivParts(date);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(p.day)}.${pad(p.month)}.${p.year} ${pad(p.hour)}:${pad(p.minute)}`;
+}
+
+// Преобразует "20-12-2026" -> начало суток (00:00:00 UTC) в секундах
 function parseDateToUnixSec(dateStr) {
   if (!dateStr || typeof dateStr !== 'string') return null;
   const parts = dateStr.trim().split('-');
@@ -111,21 +117,19 @@ function parseDateToUnixSec(dateStr) {
   const month = Number(parts[1]) - 1;
   const year = Number(parts[2]);
   if (!day || month < 0 || !year) return null;
-
-  const midnightUtcGuess = new Date(Date.UTC(year, month, day, 0, 0, 0));
-  const offsetMin = getTimezoneOffsetMinutes(midnightUtcGuess, TIME_ZONE);
-  return Math.floor((midnightUtcGuess.getTime() - offsetMin * 60000) / 1000);
+  return Math.floor(Date.UTC(year, month, day, 0, 0, 0) / 1000);
 }
 
 function resolveTargetQueues(rawQueue) {
   if (rawQueue === null || rawQueue === undefined || rawQueue === '') {
-    return [];
+    return QUEUES;
   }
   const clean = String(rawQueue).trim().replace(/^GPV/i, '');
   if (QUEUES.includes(`GPV${clean}`)) {
     return [`GPV${clean}`];
   }
-  return QUEUES.filter((q) => q.startsWith(`GPV${clean}.`));
+  const matched = QUEUES.filter((q) => q.startsWith(`GPV${clean}.`));
+  return matched.length > 0 ? matched : QUEUES;
 }
 
 function createEmptyDayHours() {
@@ -149,23 +153,14 @@ function mergeHourState(current, hitFirstHalf, hitSecondHalf) {
   return 'yes';
 }
 
-function formatUpdateDate(d = new Date()) {
-  const parts = new Intl.DateTimeFormat('uk-UA', {
-    timeZone: TIME_ZONE,
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).formatToParts(d);
+function buildOutputPayload(records, existingData = null) {
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const updateStr = formatKyivUpdateDate(now);
 
-  const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
-  return `${map.day}.${map.month}.${map.year} ${map.hour}:${map.minute}`;
-}
-
-function buildFactDataFromRecords(records) {
   const factData = {};
+  const notesSet = new Set();
+  const touchedTimestamps = [];
 
   for (const item of records) {
     const ts = parseDateToUnixSec(item.unloaddata);
@@ -175,89 +170,56 @@ function buildFactDataFromRecords(records) {
     if (!factData[tsKey]) {
       factData[tsKey] = createEmptyDayHours();
     }
+    if (!touchedTimestamps.includes(tsKey)) {
+      touchedTimestamps.push(tsKey);
+    }
 
     const isGop = String(item.unloadingtypename || '').trim().toUpperCase() === 'ГОП';
-    const targetQueues = isGop ? [] : resolveTargetQueues(item.unloading_queue_number);
-    if (targetQueues.length === 0) continue;
+    if (!isGop) {
+      const beginMin = Number(item.beginhour || 0) * 60 + Number(item.beginminute || 0);
+      const rawEndMin = Number(item.endhour || 0) * 60 + Number(item.endminute || 0);
+      const endMin = rawEndMin === 23 * 60 + 59 ? 24 * 60 : rawEndMin;
 
-    const beginMin = Number(item.beginhour || 0) * 60 + Number(item.beginminute || 0);
-    const rawEndMin = Number(item.endhour || 0) * 60 + Number(item.endminute || 0);
-    const endMin = rawEndMin === 23 * 60 + 59 ? 24 * 60 : rawEndMin;
+      const targetQueues = resolveTargetQueues(item.unloading_queue_number);
 
-    for (let h = 1; h <= 24; h++) {
-      const hourStart = (h - 1) * 60;
-      const halfHourMid = hourStart + 30;
-      const hourEnd = h * 60;
-
-      const hitFirstHalf = beginMin < halfHourMid && endMin > hourStart;
-      const hitSecondHalf = beginMin < hourEnd && endMin > halfHourMid;
-
-      if (!hitFirstHalf && !hitSecondHalf) continue;
-
-      for (const q of targetQueues) {
-        const prevVal = factData[tsKey][q]?.[String(h)] || 'yes';
-        factData[tsKey][q][String(h)] = mergeHourState(prevVal, hitFirstHalf, hitSecondHalf);
-      }
-    }
-  }
-
-  return factData;
-}
-
-function hasValidFactData(factData) {
-  if (!factData || typeof factData !== 'object') return false;
-  const dayKeys = Object.keys(factData);
-  if (dayKeys.length === 0) return false;
-
-  return dayKeys.every((dayKey) => {
-    const dayObj = factData[dayKey];
-    if (!dayObj || typeof dayObj !== 'object') return false;
-    return QUEUES.every((q) => {
-      const hoursObj = dayObj[q];
-      if (!hoursObj || typeof hoursObj !== 'object') return false;
       for (let h = 1; h <= 24; h++) {
-        if (!hoursObj[String(h)]) return false;
+        const hourStart = (h - 1) * 60;
+        const halfHourMid = hourStart + 30;
+        const hourEnd = h * 60;
+
+        const hitFirstHalf = beginMin < halfHourMid && endMin > hourStart;
+        const hitSecondHalf = beginMin < hourEnd && endMin > halfHourMid;
+
+        if (!hitFirstHalf && !hitSecondHalf) continue;
+
+        for (const q of targetQueues) {
+          const prevVal = factData[tsKey][q]?.[String(h)] || 'yes';
+          factData[tsKey][q][String(h)] = mergeHourState(prevVal, hitFirstHalf, hitSecondHalf);
+        }
       }
-      return true;
-    });
-  });
-}
-
-function buildAttentionText(records) {
-  const lines = new Set();
-  for (const item of records) {
-    const parts = [];
-    if (item.unloadingtypename) parts.push(String(item.unloadingtypename).trim());
-    if (item.unloading_queue_number !== undefined && item.unloading_queue_number !== null) {
-      parts.push(`черга ${String(item.unloading_queue_number).trim()}`);
     }
-    if (item.note) parts.push(String(item.note).trim());
-    if (item.unloadingreasonname) parts.push(`(${String(item.unloadingreasonname).trim()})`);
-    const line = parts.filter(Boolean).join(' — ');
-    if (line) lines.add(line);
+
+    const lineParts = [];
+    if (item.unloadingtypename) lineParts.push(item.unloadingtypename);
+    if (item.unloading_queue_number !== undefined && item.unloading_queue_number !== null) {
+      lineParts.push(`черга ${item.unloading_queue_number}`);
+    }
+    if (item.note) lineParts.push(item.note);
+    if (item.unloadingreasonname) lineParts.push(`(${item.unloadingreasonname})`);
+    if (lineParts.length > 0) {
+      notesSet.add(lineParts.join(' — '));
+    }
   }
-  const sorted = Array.from(lines).sort();
-  return sorted.length > 0
-    ? sorted.join('\n')
+
+  const kyivToday = getKyivParts(now);
+  const fallbackTodayTs = Math.floor(Date.UTC(kyivToday.year, kyivToday.month - 1, kyivToday.day) / 1000);
+
+  touchedTimestamps.sort((a, b) => Number(a) - Number(b));
+  const todayTs = touchedTimestamps.length > 0 ? Number(touchedTimestamps[0]) : fallbackTodayTs;
+
+  const attentionText = notesSet.size > 0
+    ? Array.from(notesSet).join('\n')
     : 'Дані оновлено безпосередньо з джерела poe.pl.ua.';
-}
-
-function buildOutputPayload(records, existingData = null) {
-  const now = new Date();
-  const nowIso = now.toISOString();
-  const updateStr = formatUpdateDate(now);
-
-  const factData = buildFactDataFromRecords(records);
-  if (!hasValidFactData(factData)) {
-    throw new Error('Parsed fact.data is empty or has no valid queues');
-  }
-
-  const timestamps = Object.keys(factData)
-    .map(Number)
-    .sort((a, b) => a - b);
-
-  const todayTs = timestamps[0];
-  const attentionText = buildAttentionText(records);
 
   const contentHash = sha256(factData);
   const attentionHash = sha256(attentionText);
@@ -331,20 +293,14 @@ async function main() {
 
   const payload = buildOutputPayload(records, existing);
 
-  const prevContentHash = existing?.meta?.contentHash;
-  const prevAttentionHash = existing?.meta?.attentionHash;
-  const nextContentHash = payload?.meta?.contentHash;
-  const nextAttentionHash = payload?.meta?.attentionHash;
-
   if (
     existing &&
-    hasValidFactData(existing?.fact?.data) &&
-    prevContentHash &&
-    prevAttentionHash &&
-    prevContentHash === nextContentHash &&
-    prevAttentionHash === nextAttentionHash
+    existing.meta?.contentHash === payload.meta.contentHash &&
+    existing.meta?.attentionHash === payload.meta.attentionHash &&
+    existing.fact?.data &&
+    Object.keys(existing.fact.data).length > 0
   ) {
-    console.log('[NOCHANGE] Schedule and attention hashes match existing file; skipping write.');
+    console.log(`[NOCHANGE] Hash unchanged (today=${payload.fact.today})`);
     return;
   }
 
@@ -353,7 +309,7 @@ async function main() {
   fs.writeFileSync(tmp, JSON.stringify(payload, null, 2) + '\n', 'utf8');
   fs.renameSync(tmp, OUT_FILE);
 
-  console.log(`[OK] Wrote updated schedule to ${OUT_FILE} (today=${payload.fact.today})`);
+  console.log(`[OK] Wrote schedule to ${OUT_FILE} (today=${payload.fact.today})`);
 }
 
 main().catch((err) => {
