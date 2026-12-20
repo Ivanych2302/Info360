@@ -1,152 +1,130 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-const SOURCE_URL = 'https://bezsvitla.com.ua/poltavska-oblast';
-const OUTPUT_FILE = 'data/poltava.json';
-const QUEUES = [
-  '1.1', '1.2', '2.1', '2.2',
-  '3.1', '3.2', '4.1', '4.2',
-  '5.1', '5.2', '6.1', '6.2',
-];
+const SOURCE_URL = (process.env.SOURCE_URL || '').trim();
+const OUTPUT_FILE = process.env.OUTPUT_FILE || 'data/poltava.json';
+const TIME_ZONE = 'Europe/Kyiv';
 
-function toMinutes(hhmm) {
-  const [h, m] = hhmm.split(':').map(Number);
-  if (h === 24 && m === 0) return 1440;
-  return h * 60 + m;
-}
-
-function intervalsToHoursMap(intervals) {
-  const halfSlots = Array(48).fill(0);
-
-  for (const raw of intervals) {
-    const m = raw.match(/(\d{1,2}:\d{2})\s*[–-]\s*(\d{1,2}:\d{2})/);
-    if (!m) continue;
-    const start = toMinutes(m[1]);
-    let end = toMinutes(m[2]);
-    if (end === 23 * 60 + 59) end = 1440;
-    if (end <= start) continue;
-
-    for (let s = 0; s < 48; s++) {
-      const slotStart = s * 30;
-      const slotEnd = slotStart + 30;
-      if (start < slotEnd && end > slotStart) {
-        halfSlots[s] = 1;
-      }
-    }
-  }
-
-  const hoursMap = {};
-  for (let h = 1; h <= 24; h++) {
-    const s0 = halfSlots[(h - 1) * 2];
-    const s1 = halfSlots[(h - 1) * 2 + 1];
-    if (s0 === 0 && s1 === 0) hoursMap[String(h)] = 'yes';
-    else if (s0 === 1 && s1 === 1) hoursMap[String(h)] = 'no';
-    else if (s0 === 1 && s1 === 0) hoursMap[String(h)] = 'first';
-    else hoursMap[String(h)] = 'second';
-  }
-  return hoursMap;
-}
-
-function parseQueuesFromHtml(html) {
-  const text = html
-    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<[^>]+>/g, '\n')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&ndash;|&mdash;/gi, '–')
-    .replace(/\r/g, '');
-
-  const foundByQueue = {};
-  const queueRegex = /Черга\s*([1-6]\s*[.,]\s*[12])([\s\S]*?)(?=Черга\s*[1-6]\s*[.,]\s*[12]|Історія змін|Джерело|Примітка|$)/gi;
-  let match;
-
-  while ((match = queueRegex.exec(text)) !== null) {
-    const qKey = match[1].replace(/\s+/g, '').replace(',', '.');
-    const block = match[2];
-    const intervals = [];
-    const timeRegex = /(\d{1,2}:\d{2})\s*[–-]\s*(\d{1,2}:\d{2})/g;
-    let tMatch;
-    while ((tMatch = timeRegex.exec(block)) !== null) {
-      intervals.push(`${tMatch[1]}-${tMatch[2]}`);
-    }
-    if (intervals.length > 0 || !foundByQueue[qKey]) {
-      foundByQueue[qKey] = intervals;
-    }
-  }
-
-  const countFound = Object.keys(foundByQueue).length;
-  if (countFound === 0) {
-    const preview = text.replace(/\s+/g, ' ').trim().slice(0, 400);
-    throw new Error(`Найдено 0/12 очередей. Длина HTML=${html.length}. Фрагмент текста: "${preview}"`);
-  }
-
-  const gpvData = {};
-  for (const qKey of QUEUES) {
-    gpvData[`GPV${qKey}`] = intervalsToHoursMap(foundByQueue[qKey] || []);
-  }
-  return gpvData;
-}
-
-function getKyivTodayStartUtcTimestamp(now = new Date()) {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Europe/Kyiv',
+function getTzOffsetMinutes(date, timeZone) {
+  const dtf = new Intl.DateTimeFormat('en-US', {
+    timeZone,
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
-  }).formatToParts(now);
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  });
 
-  const y = Number(parts.find((p) => p.type === 'year')?.value);
-  const m = Number(parts.find((p) => p.type === 'month')?.value);
-  const d = Number(parts.find((p) => p.type === 'day')?.value);
-  return Math.floor(Date.UTC(y, m - 1, d) / 1000);
+  const parts = Object.fromEntries(
+    dtf.formatToParts(date)
+      .filter((p) => p.type !== 'literal')
+      .map((p) => [p.type, Number(p.value)])
+  );
+
+  const hour = parts.hour === 24 ? 0 : parts.hour;
+  const asUtcMs = Date.UTC(parts.year, parts.month - 1, parts.day, hour, parts.minute, parts.second);
+  return Math.round((asUtcMs - date.getTime()) / 60000);
 }
 
-async function main() {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 20000);
+function getKyivStartOfDayTimestamp(now = new Date(), dayOffset = 0) {
+  const dtf = new Intl.DateTimeFormat('en-CA', {
+    timeZone: TIME_ZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
 
+  const parts = Object.fromEntries(
+    dtf.formatToParts(now)
+      .filter((p) => p.type !== 'literal')
+      .map((p) => [p.type, Number(p.value)])
+  );
+
+  const midnightUtcGuess = new Date(Date.UTC(parts.year, parts.month - 1, parts.day + dayOffset, 0, 0, 0));
+  const offsetMinutes = getTzOffsetMinutes(midnightUtcGuess, TIME_ZONE);
+  return Math.floor((midnightUtcGuess.getTime() - offsetMinutes * 60000) / 1000);
+}
+
+async function fetchWithTimeout(url, timeoutMs = 20000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(SOURCE_URL, {
+    return await fetch(url, {
       signal: controller.signal,
       headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        'Accept-Language': 'uk-UA,uk;q=0.9,ru;q=0.8,en;q=0.7',
+        'User-Agent': 'Mozilla/5.0 (compatible; ScheduleUpdateBot/1.0)',
+        'Accept': 'application/json,text/plain,*/*',
         'Cache-Control': 'no-cache',
       },
     });
-
-    const html = await res.text();
-    console.log(`[INFO] HTTP ${res.status}, bytes=${html.length}`);
-
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status} при запросе ${SOURCE_URL}`);
-    }
-
-    const gpvData = parseQueuesFromHtml(html);
-    const dayTs = String(getKyivTodayStartUtcTimestamp());
-
-    const payload = {
-      source: SOURCE_URL,
-      updated_at: new Date().toISOString(),
-      fact: {
-        data: {
-          [dayTs]: gpvData,
-        },
-      },
-    };
-
-    const absOutput = path.resolve(OUTPUT_FILE);
-    await fs.mkdir(path.dirname(absOutput), { recursive: true });
-    await fs.writeFile(absOutput, JSON.stringify(payload, null, 2) + '\n', 'utf8');
-    console.log(`OK: записан ${OUTPUT_FILE}, ключ дня=${dayTs}`);
-  } catch (err) {
-    console.error('[ERR]', err.message);
-    if (err.cause) console.error('[CAUSE]', err.cause);
-    process.exit(1);
   } finally {
     clearTimeout(timer);
   }
 }
 
-main();
+function normalizeJsonPayload(raw) {
+  if (!raw || typeof raw !== 'object') {
+    throw new Error('Источник вернул невалидный JSON');
+  }
+
+  const todayTs = String(getKyivStartOfDayTimestamp(new Date(), 0));
+  const tomorrowTs = String(getKyivStartOfDayTimestamp(new Date(), 1));
+
+  if (raw.fact?.data && typeof raw.fact.data === 'object') {
+    const dayKeys = Object.keys(raw.fact.data);
+    if (dayKeys.length === 0) {
+      throw new Error('В raw.fact.data нет ни одного дня');
+    }
+
+    const firstBlock = raw.fact.data[dayKeys[0]];
+    if (!firstBlock || !firstBlock['GPV2.1']) {
+      throw new Error('В данных отсутствует очередь GPV2.1');
+    }
+
+    return {
+      source: SOURCE_URL,
+      updated_at: new Date().toISOString(),
+      kyiv_today_ts: todayTs,
+      kyiv_tomorrow_ts: tomorrowTs,
+      fact: raw.fact,
+    };
+  }
+
+  return {
+    source: SOURCE_URL,
+    updated_at: new Date().toISOString(),
+    kyiv_today_ts: todayTs,
+    kyiv_tomorrow_ts: tomorrowTs,
+    data: raw,
+  };
+}
+
+async function main() {
+  if (!SOURCE_URL) {
+    throw new Error('Не задана переменная окружения SOURCE_URL');
+  }
+
+  const res = await fetchWithTimeout(SOURCE_URL, 20000);
+  const text = await res.text();
+  console.log(`[UPDATE.JS] HTTP ${res.status}, bytes=${text.length}`);
+
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status} при запросе ${SOURCE_URL}`);
+  }
+
+  const parsed = JSON.parse(text);
+  const payload = normalizeJsonPayload(parsed);
+
+  const absOutput = path.resolve(OUTPUT_FILE);
+  await fs.mkdir(path.dirname(absOutput), { recursive: true });
+  await fs.writeFile(absOutput, JSON.stringify(payload, null, 2) + '\n', 'utf8');
+  console.log(`[OK] Записан ${OUTPUT_FILE}`);
+}
+
+main().catch((err) => {
+  console.error('[ERR]', err.message);
+  if (err.cause) console.error('[CAUSE]', err.cause);
+  process.exit(1);
+});
