@@ -171,13 +171,13 @@ function buildFactDataFromRecords(records) {
     const ts = parseDateToUnixSec(item.unloaddata);
     if (!ts) continue;
 
-    const targetQueues = resolveTargetQueues(item.unloading_queue_number);
-    if (targetQueues.length === 0) continue;
-
     const tsKey = String(ts);
     if (!factData[tsKey]) {
       factData[tsKey] = createEmptyDayHours();
     }
+
+    const targetQueues = resolveTargetQueues(item.unloading_queue_number);
+    if (targetQueues.length === 0) continue;
 
     const beginMin = Number(item.beginhour || 0) * 60 + Number(item.beginminute || 0);
     const rawEndMin = Number(item.endhour || 0) * 60 + Number(item.endminute || 0);
@@ -227,6 +227,9 @@ function buildAttentionText(records) {
   for (const item of records) {
     const parts = [];
     if (item.unloadingtypename) parts.push(String(item.unloadingtypename).trim());
+    if (item.unloading_queue_number !== undefined && item.unloading_queue_number !== null) {
+      parts.push(`черга ${String(item.unloading_queue_number).trim()}`);
+    }
     if (item.note) parts.push(String(item.note).trim());
     if (item.unloadingreasonname) parts.push(`(${String(item.unloadingreasonname).trim()})`);
     const line = parts.filter(Boolean).join(' — ');
