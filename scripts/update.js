@@ -108,7 +108,7 @@ async function main() {
 
   const res = await fetchWithTimeout(SOURCE_URL, 20000);
   const text = await res.text();
-  console.log(`[UPDATE.JS] HTTP ${res.status}, bytes=${text.length}`);
+  console.log(`[SCRIPTS/UPDATE.JS] HTTP ${res.status}, bytes=${text.length}`);
 
   if (!res.ok) {
     throw new Error(`HTTP ${res.status} при запросе ${SOURCE_URL}`);
