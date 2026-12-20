@@ -20,10 +20,10 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Run update.js
+      - name: Run scripts/update.js
         env:
           SOURCE_URL: ${{ vars.SOURCE_URL || secrets.SOURCE_URL }}
-        run: node update.js
+        run: node scripts/update.js
 
       - name: Commit and push if data/poltava.json changed
         run: |
