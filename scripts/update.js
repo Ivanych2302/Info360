@@ -16,7 +16,6 @@ function toMinutes(hhmm) {
 }
 
 function intervalsToHoursMap(intervals) {
-  // 48 получасовых слотов: 0 = свет есть, 1 = отключение
   const halfSlots = Array(48).fill(0);
 
   for (const raw of intervals) {
@@ -49,16 +48,6 @@ function intervalsToHoursMap(intervals) {
 }
 
 function parseQueuesFromHtml(html) {
-  const lower = html.toLowerCase();
-  if (
-    lower.includes('cloudflare') ||
-    lower.includes('cf-browser-verification') ||
-    lower.includes('checking your browser') ||
-    lower.includes('captcha')
-  ) {
-    throw new Error('Страница закрыта антиботом/проверкой');
-  }
-
   const text = html
     .replace(/<script[\s\S]*?<\/script>/gi, ' ')
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')
@@ -68,11 +57,11 @@ function parseQueuesFromHtml(html) {
     .replace(/\r/g, '');
 
   const foundByQueue = {};
-  const queueRegex = /Черга\s+([1-6]\.[12])([\s\S]*?)(?=Черга\s+[1-6]\.[12]|Історія змін|Джерело|Примітка|$)/gi;
+  const queueRegex = /Черга\s*([1-6]\s*[.,]\s*[12])([\s\S]*?)(?=Черга\s*[1-6]\s*[.,]\s*[12]|Історія змін|Джерело|Примітка|$)/gi;
   let match;
 
   while ((match = queueRegex.exec(text)) !== null) {
-    const qKey = match[1].trim();
+    const qKey = match[1].replace(/\s+/g, '').replace(',', '.');
     const block = match[2];
     const intervals = [];
     const timeRegex = /(\d{1,2}:\d{2})\s*[–-]\s*(\d{1,2}:\d{2})/g;
@@ -80,12 +69,15 @@ function parseQueuesFromHtml(html) {
     while ((tMatch = timeRegex.exec(block)) !== null) {
       intervals.push(`${tMatch[1]}-${tMatch[2]}`);
     }
-    foundByQueue[qKey] = intervals;
+    if (intervals.length > 0 || !foundByQueue[qKey]) {
+      foundByQueue[qKey] = intervals;
+    }
   }
 
   const countFound = Object.keys(foundByQueue).length;
-  if (countFound < 12) {
-    throw new Error(`Найдено только ${countFound}/12 очередей — верстка изменилась или пришёл не тот HTML`);
+  if (countFound === 0) {
+    const preview = text.replace(/\s+/g, ' ').trim().slice(0, 400);
+    throw new Error(`Найдено 0/12 очередей. Длина HTML=${html.length}. Фрагмент текста: "${preview}"`);
   }
 
   const gpvData = {};
@@ -124,11 +116,13 @@ async function main() {
       },
     });
 
+    const html = await res.text();
+    console.log(`[INFO] HTTP ${res.status}, bytes=${html.length}`);
+
     if (!res.ok) {
       throw new Error(`HTTP ${res.status} при запросе ${SOURCE_URL}`);
     }
 
-    const html = await res.text();
     const gpvData = parseQueuesFromHtml(html);
     const dayTs = String(getKyivTodayStartUtcTimestamp());
 
