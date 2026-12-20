@@ -207,7 +207,35 @@ function hasValidFactData(factData) {
   if (!factData || typeof factData !== 'object') return false;
   const dayKeys = Object.keys(factData);
   if (dayKeys.length === 0) return false;
-  return dayKeys.some((k) => factData[k] && typeof factData[k] === 'object' && Object.keys(factData[k]).length > 0);
+
+  return dayKeys.every((dayKey) => {
+    const dayObj = factData[dayKey];
+    if (!dayObj || typeof dayObj !== 'object') return false;
+    return QUEUES.every((q) => {
+      const hoursObj = dayObj[q];
+      if (!hoursObj || typeof hoursObj !== 'object') return false;
+      for (let h = 1; h <= 24; h++) {
+        if (!hoursObj[String(h)]) return false;
+      }
+      return true;
+    });
+  });
+}
+
+function buildAttentionText(records) {
+  const lines = new Set();
+  for (const item of records) {
+    const parts = [];
+    if (item.unloadingtypename) parts.push(String(item.unloadingtypename).trim());
+    if (item.note) parts.push(String(item.note).trim());
+    if (item.unloadingreasonname) parts.push(`(${String(item.unloadingreasonname).trim()})`);
+    const line = parts.filter(Boolean).join(' — ');
+    if (line) lines.add(line);
+  }
+  const sorted = Array.from(lines).sort();
+  return sorted.length > 0
+    ? sorted.join('\n')
+    : 'Дані оновлено безпосередньо з джерела poe.pl.ua.';
 }
 
 function buildOutputPayload(records, existingData = null) {
@@ -220,28 +248,12 @@ function buildOutputPayload(records, existingData = null) {
     throw new Error('Parsed fact.data is empty or has no valid queues');
   }
 
-  const notesSet = new Set();
   const timestamps = Object.keys(factData)
     .map(Number)
     .sort((a, b) => a - b);
 
-  for (const item of records) {
-    const lineParts = [];
-    if (item.unloadingtypename) lineParts.push(item.unloadingtypename);
-    if (item.unloading_queue_number !== undefined && item.unloading_queue_number !== null) {
-      lineParts.push(`черга ${item.unloading_queue_number}`);
-    }
-    if (item.note) lineParts.push(item.note);
-    if (item.unloadingreasonname) lineParts.push(`(${item.unloadingreasonname})`);
-    if (lineParts.length > 0) {
-      notesSet.add(lineParts.join(' — '));
-    }
-  }
-
   const todayTs = timestamps[0];
-  const attentionText = notesSet.size > 0
-    ? Array.from(notesSet).join('\n')
-    : 'Дані оновлено безпосередньо з джерела poe.pl.ua.';
+  const attentionText = buildAttentionText(records);
 
   const contentHash = sha256(factData);
   const attentionHash = sha256(attentionText);
