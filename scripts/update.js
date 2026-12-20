@@ -90,14 +90,14 @@ function parseDateToUnixSec(dateStr) {
 
 function resolveTargetQueues(rawQueue) {
   if (rawQueue === null || rawQueue === undefined || rawQueue === '') {
-    return QUEUES;
+    return [];
   }
   const clean = String(rawQueue).trim().replace(/^GPV/i, '');
   if (QUEUES.includes(`GPV${clean}`)) {
     return [`GPV${clean}`];
   }
   const matched = QUEUES.filter((q) => q.startsWith(`GPV${clean}.`));
-  return matched.length > 0 ? matched : QUEUES;
+  return matched;
 }
 
 function createEmptyDayHours() {
@@ -133,6 +133,9 @@ function buildFactDataFromRecords(records) {
     const ts = parseDateToUnixSec(item.unloaddata);
     if (!ts) continue;
 
+    const targetQueues = resolveTargetQueues(item.unloading_queue_number);
+    if (targetQueues.length === 0) continue;
+
     const tsKey = String(ts);
     if (!factData[tsKey]) {
       factData[tsKey] = createEmptyDayHours();
@@ -141,8 +144,6 @@ function buildFactDataFromRecords(records) {
     const beginMin = Number(item.beginhour || 0) * 60 + Number(item.beginminute || 0);
     const rawEndMin = Number(item.endhour || 0) * 60 + Number(item.endminute || 0);
     const endMin = rawEndMin === 23 * 60 + 59 ? 24 * 60 : rawEndMin;
-
-    const targetQueues = resolveTargetQueues(item.unloading_queue_number);
 
     for (let h = 1; h <= 24; h++) {
       const hourStart = (h - 1) * 60;
@@ -164,12 +165,23 @@ function buildFactDataFromRecords(records) {
   return factData;
 }
 
+function hasValidFactData(factData) {
+  if (!factData || typeof factData !== 'object') return false;
+  const dayKeys = Object.keys(factData);
+  if (dayKeys.length === 0) return false;
+  return dayKeys.some((k) => factData[k] && typeof factData[k] === 'object' && Object.keys(factData[k]).length > 0);
+}
+
 function buildOutputPayload(records, existingData = null) {
   const now = new Date();
   const nowIso = now.toISOString();
   const updateStr = formatUpdateDate(now);
 
   const factData = buildFactDataFromRecords(records);
+  if (!hasValidFactData(factData)) {
+    throw new Error('Parsed fact.data is empty or has no valid queues');
+  }
+
   const notesSet = new Set();
   const timestamps = Object.keys(factData)
     .map(Number)
@@ -188,10 +200,7 @@ function buildOutputPayload(records, existingData = null) {
     }
   }
 
-  const todayTs = timestamps.length > 0
-    ? timestamps[0]
-    : Math.floor(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) / 1000);
-
+  const todayTs = timestamps[0];
   const attentionText = notesSet.size > 0
     ? Array.from(notesSet).join('\n')
     : 'Дані оновлено безпосередньо з джерела poe.pl.ua.';
@@ -277,6 +286,7 @@ async function main() {
 
   if (
     existing &&
+    hasValidFactData(existing?.fact?.data) &&
     prevContentHash &&
     prevAttentionHash &&
     prevContentHash === contentHash &&
