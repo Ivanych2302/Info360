@@ -4,6 +4,7 @@ const crypto = require('crypto');
 
 const OUT_FILE = path.join(__dirname, '..', 'data', 'poltava.json');
 const SOURCE_URL = 'https://www.poe.pl.ua/customs/dynamic-unloading-info.php';
+const TIME_ZONE = 'Europe/Kyiv';
 
 const QUEUES = [
   'GPV1.1', 'GPV1.2',
@@ -77,6 +78,32 @@ function sha256(objOrStr) {
   return crypto.createHash('sha256').update(str).digest('hex');
 }
 
+// Возвращает смещение в минутах для указанной таймзоны в заданный момент UTC
+function getTimezoneOffsetMinutes(utcDate, timeZone) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).formatToParts(utcDate);
+
+  const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+  const asUtcMs = Date.UTC(
+    Number(map.year),
+    Number(map.month) - 1,
+    Number(map.day),
+    Number(map.hour === '24' ? '0' : map.hour),
+    Number(map.minute),
+    Number(map.second)
+  );
+  return Math.round((asUtcMs - utcDate.getTime()) / 60000);
+}
+
+// Преобразует "20-12-2026" -> Unix timestamp (сек) начала суток 00:00:00 по Europe/Kyiv
 function parseDateToUnixSec(dateStr) {
   if (!dateStr || typeof dateStr !== 'string') return null;
   const parts = dateStr.trim().split('-');
@@ -85,7 +112,10 @@ function parseDateToUnixSec(dateStr) {
   const month = Number(parts[1]) - 1;
   const year = Number(parts[2]);
   if (!day || month < 0 || !year) return null;
-  return Math.floor(Date.UTC(year, month, day, 0, 0, 0) / 1000);
+
+  const midnightUtcGuess = new Date(Date.UTC(year, month, day, 0, 0, 0));
+  const offsetMin = getTimezoneOffsetMinutes(midnightUtcGuess, TIME_ZONE);
+  return Math.floor((midnightUtcGuess.getTime() - offsetMin * 60000) / 1000);
 }
 
 function resolveTargetQueues(rawQueue) {
@@ -96,8 +126,7 @@ function resolveTargetQueues(rawQueue) {
   if (QUEUES.includes(`GPV${clean}`)) {
     return [`GPV${clean}`];
   }
-  const matched = QUEUES.filter((q) => q.startsWith(`GPV${clean}.`));
-  return matched;
+  return QUEUES.filter((q) => q.startsWith(`GPV${clean}.`));
 }
 
 function createEmptyDayHours() {
@@ -122,8 +151,18 @@ function mergeHourState(current, hitFirstHalf, hitSecondHalf) {
 }
 
 function formatUpdateDate(d = new Date()) {
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const parts = new Intl.DateTimeFormat('uk-UA', {
+    timeZone: TIME_ZONE,
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(d);
+
+  const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+  return `${map.day}.${map.month}.${map.year} ${map.hour}:${map.minute}`;
 }
 
 function buildFactDataFromRecords(records) {
