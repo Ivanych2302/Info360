@@ -22,8 +22,15 @@ jobs:
 
       - name: Run scripts/update.js
         env:
-          SOURCE_URL: ${{ vars.SOURCE_URL || secrets.SOURCE_URL }}
-        run: node scripts/update.js
+          VAR_SOURCE_URL: ${{ vars.SOURCE_URL }}
+          SECRET_SOURCE_URL: ${{ secrets.SOURCE_URL }}
+        run: |
+          export SOURCE_URL="${VAR_SOURCE_URL:-$SECRET_SOURCE_URL}"
+          if [ -z "$SOURCE_URL" ]; then
+            echo "Ошибка: не задана переменная SOURCE_URL в Settings -> Variables или Secrets"
+            exit 1
+          fi
+          node scripts/update.js
 
       - name: Commit and push if data/poltava.json changed
         run: |
