@@ -176,7 +176,8 @@ function buildFactDataFromRecords(records) {
       factData[tsKey] = createEmptyDayHours();
     }
 
-    const targetQueues = resolveTargetQueues(item.unloading_queue_number);
+    const isGop = String(item.unloadingtypename || '').trim().toUpperCase() === 'ГОП';
+    const targetQueues = isGop ? [] : resolveTargetQueues(item.unloading_queue_number);
     if (targetQueues.length === 0) continue;
 
     const beginMin = Number(item.beginhour || 0) * 60 + Number(item.beginminute || 0);
