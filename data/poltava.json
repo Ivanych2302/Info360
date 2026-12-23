@@ -1,6 +1,6 @@
 {
   "source": "https://raw.githubusercontent.com/yaroslav2901/OE_OUTAGE_DATA/main/data/Poltavaoblenergo.json",
-  "updated_at": "2026-12-23T09:15:26.613Z",
+  "updated_at": "2026-12-23T16:45:30.986Z",
   "kyiv_today_ts": "1797976800",
   "kyiv_tomorrow_ts": "1798063200",
   "fact": {
@@ -25,8 +25,8 @@
           "16": "yes",
           "17": "yes",
           "18": "no",
-          "19": "no",
-          "20": "msecond",
+          "19": "msecond",
+          "20": "yes",
           "21": "yes",
           "22": "yes",
           "23": "yes",
@@ -52,8 +52,8 @@
           "17": "yes",
           "18": "second",
           "19": "no",
-          "20": "no",
-          "21": "mfirst",
+          "20": "mfirst",
+          "21": "yes",
           "22": "yes",
           "23": "yes",
           "24": "second"
@@ -78,8 +78,8 @@
           "17": "yes",
           "18": "yes",
           "19": "no",
-          "20": "no",
-          "21": "mfirst",
+          "20": "msecond",
+          "21": "yes",
           "22": "yes",
           "23": "yes",
           "24": "yes"
@@ -311,8 +311,8 @@
           "16": "yes",
           "17": "second",
           "18": "no",
-          "19": "no",
-          "20": "mfirst",
+          "19": "msecond",
+          "20": "yes",
           "21": "yes",
           "22": "yes",
           "23": "second",
@@ -320,7 +320,7 @@
         }
       }
     },
-    "update": "23.12.2026 08:30",
+    "update": "23.12.2026 18:20",
     "today": 1797976800
   }
 }
