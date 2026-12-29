@@ -1,6 +1,6 @@
 {
   "source": "https://raw.githubusercontent.com/yaroslav2901/OE_OUTAGE_DATA/main/data/Poltavaoblenergo.json",
-  "updated_at": "2026-12-29T03:47:51.472Z",
+  "updated_at": "2026-12-29T11:46:10.358Z",
   "kyiv_today_ts": "1798495200",
   "kyiv_tomorrow_ts": "1798581600",
   "fact": {
@@ -146,8 +146,8 @@
           "7": "yes",
           "8": "second",
           "9": "no",
-          "10": "no",
-          "11": "msecond",
+          "10": "msecond",
+          "11": "yes",
           "12": "yes",
           "13": "yes",
           "14": "second",
@@ -159,7 +159,7 @@
           "20": "second",
           "21": "no",
           "22": "no",
-          "23": "mfirst",
+          "23": "msecond",
           "24": "yes"
         },
         "GPV4.1": {
@@ -173,8 +173,8 @@
           "8": "yes",
           "9": "no",
           "10": "no",
-          "11": "no",
-          "12": "mfirst",
+          "11": "mfirst",
+          "12": "yes",
           "13": "yes",
           "14": "yes",
           "15": "no",
@@ -185,8 +185,8 @@
           "20": "yes",
           "21": "no",
           "22": "no",
-          "23": "mfirst",
-          "24": "yes"
+          "23": "no",
+          "24": "mfirst"
         },
         "GPV4.2": {
           "1": "yes",
@@ -211,8 +211,8 @@
           "20": "yes",
           "21": "second",
           "22": "no",
-          "23": "msecond",
-          "24": "yes"
+          "23": "no",
+          "24": "msecond"
         },
         "GPV5.1": {
           "1": "yes",
@@ -238,7 +238,7 @@
           "21": "yes",
           "22": "no",
           "23": "no",
-          "24": "mfirst"
+          "24": "no"
         },
         "GPV5.2": {
           "1": "yes",
@@ -250,7 +250,7 @@
           "7": "yes",
           "8": "yes",
           "9": "yes",
-          "10": "yes",
+          "10": "second",
           "11": "no",
           "12": "no",
           "13": "msecond",
@@ -264,7 +264,7 @@
           "21": "yes",
           "22": "second",
           "23": "no",
-          "24": "msecond"
+          "24": "no"
         },
         "GPV6.1": {
           "1": "yes",
@@ -303,7 +303,7 @@
           "8": "yes",
           "9": "yes",
           "10": "yes",
-          "11": "second",
+          "11": "yes",
           "12": "no",
           "13": "no",
           "14": "msecond",
@@ -320,7 +320,7 @@
         }
       }
     },
-    "update": "29.12.2026 05:04",
+    "update": "29.12.2026 10:19",
     "today": 1798495200
   }
 }
