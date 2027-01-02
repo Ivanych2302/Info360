@@ -1,6 +1,6 @@
 {
   "source": "https://raw.githubusercontent.com/yaroslav2901/OE_OUTAGE_DATA/main/data/Poltavaoblenergo.json",
-  "updated_at": "2027-01-01T23:54:43.383Z",
+  "updated_at": "2027-01-02T03:46:28.385Z",
   "kyiv_today_ts": "1798840800",
   "kyiv_tomorrow_ts": "1798927200",
   "fact": {
@@ -143,7 +143,7 @@
           "4": "yes",
           "5": "yes",
           "6": "yes",
-          "7": "msecond",
+          "7": "yes",
           "8": "yes",
           "9": "yes",
           "10": "yes",
@@ -169,8 +169,8 @@
           "4": "yes",
           "5": "yes",
           "6": "yes",
-          "7": "no",
-          "8": "mfirst",
+          "7": "yes",
+          "8": "yes",
           "9": "yes",
           "10": "yes",
           "11": "yes",
@@ -195,8 +195,8 @@
           "4": "yes",
           "5": "yes",
           "6": "yes",
-          "7": "second",
-          "8": "msecond",
+          "7": "yes",
+          "8": "yes",
           "9": "yes",
           "10": "yes",
           "11": "yes",
@@ -222,7 +222,7 @@
           "5": "yes",
           "6": "yes",
           "7": "yes",
-          "8": "no",
+          "8": "yes",
           "9": "msecond",
           "10": "yes",
           "11": "yes",
@@ -248,7 +248,7 @@
           "5": "yes",
           "6": "yes",
           "7": "yes",
-          "8": "second",
+          "8": "yes",
           "9": "no",
           "10": "mfirst",
           "11": "yes",
@@ -320,7 +320,7 @@
         }
       }
     },
-    "update": "01.01.2027 23:02",
+    "update": "02.01.2027 05:01",
     "today": 1798840800
   }
 }
